@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {batchKey} from './geometry-batch.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {GeoFrame} from './geo';
 import {Terrain} from './terrain';
@@ -51,7 +52,7 @@ export class DistrictDetails{
    const byType=new Map<string,Placement[]>();for(const placement of placements.placements){if(!byType.has(placement.object))byType.set(placement.object,[]);byType.get(placement.object)!.push(placement);}
    for(const [id,items] of byType){
     const spec=objects.get(id),root=source.getObjectByName(spec?.node??spec?.name??id);if(!spec||!root)continue;
-    const inverse=root.matrixWorld.clone().invert(),parts=new Map<THREE.Material,THREE.BufferGeometry[]>();
+    const inverse=root.matrixWorld.clone().invert(),parts=new Map<string,{material:THREE.Material,geometries:THREE.BufferGeometry[]}>();
     root.traverse(object=>{
      if(!(object as THREE.Mesh).isMesh)return;const mesh=object as THREE.Mesh,materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
      const transform=new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld);
@@ -59,11 +60,13 @@ export class DistrictDetails{
       const material=materials[index];for(const value of Object.values(material))if((value as THREE.Texture)?.isTexture)(value as THREE.Texture).anisotropy=this.renderer.capabilities.getMaxAnisotropy();
       let geometry=mesh.geometry.clone().applyMatrix4(transform);
       if(materials.length>1){const indices:number[]=[],original=geometry.index;for(const group of geometry.groups)if(group.materialIndex===index)for(let i=group.start;i<group.start+group.count;i++)indices.push(original?original.getX(i):i);geometry.setIndex(indices);geometry.clearGroups();}
-      if(!parts.has(material))parts.set(material,[]);parts.get(material)!.push(geometry);
+      const key=batchKey(material,geometry);
+      if(!parts.has(key))parts.set(key,{material,geometries:[]});
+      parts.get(key)!.geometries.push(geometry);
      }
     });
     let first=true;
-    for(const [material,geometries] of parts){
+    for(const {material,geometries} of parts.values()){
      const geometry=mergeGeometries(geometries,false);geometries.forEach(item=>item.dispose());if(!geometry)continue;
      const mesh=new THREE.InstancedMesh(geometry,material,items.length);mesh.name=id;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.frustumCulled=false;
      this.group.add(mesh);this.triangles+=(geometry.index?.count??geometry.getAttribute('position').count)/3*items.length;

@@ -2,7 +2,7 @@
 
 A georeferenced 3D explorer for Tokyo built with Three.js, PLATEAU city models, and GSI terrain and aerial imagery. Walk or fly through streamed survey geometry, visit selected Shibuya interiors, and inspect published underground scans.
 
-![Tokyo Survey Atlas in Shibuya](docs/shibuya.png)
+![Shibuya rendered from streamed PLATEAU city models](docs/shibuya.jpg)
 
 ## Run locally
 
@@ -30,6 +30,12 @@ Use `npm start` for the complete viewer. The development server provides only pa
 | M | Destination map |
 | Esc | Pause / release mouse |
 
+## Explore Shibuya
+
+Start at street level. Press **F**, then hold **E** to rise above the rail lines. The [underground viewer](http://127.0.0.1:5173/underground.html?dataset=shibuya&floor=b2&entrance=street) opens a point cloud of the station. The [café](http://127.0.0.1:5173/interior.html?space=cafe) is a furnished model. Both links use the local server above.
+
+![Tables and chairs in the modeled café](docs/cafe.jpg)
+
 ## Implementation
 
 - `src/buildings.ts`, `src/compressed-tiles.ts`: camera-directed 3D Tiles loading and texture handling.
@@ -39,7 +45,7 @@ Use `npm start` for the complete viewer. The development server provides only pa
 - `server.mjs`, `scripts/ortho-service.mjs`: bounded local tile-conversion and orthophoto worker queues.
 - [`native/`](native/README.md): an Unreal 5.8 source port with a pinned PLATEAU SDK patch. It has not been compiled or runtime-verified.
 
-One scene unit represents one metre. The source catalogue connects 62 Tokyo municipalities, including the western mainland and islands. Coverage, detail, and photography dates vary with the source data. The furnished interiors and added street objects are authored interpretations, identified separately from surveys. The original complete-city reproduction goal remains unfinished.
+One scene unit represents one metre. The source catalogue connects 62 Tokyo municipalities, including the western mainland and islands. Coverage, detail, and photography dates vary with the source data. The furnished interiors and added street objects are authored interpretations, identified separately from surveys. The project covers selected locations in detail.
 
 ## Optional imagery tools
 
@@ -50,7 +56,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r scripts/requirements.txt
 ```
 
-The server uses `.venv/bin/python` when available, or `TOKYO_PYTHON` to select another interpreter. Texture conversion additionally needs `basisu` on `PATH`, or `TOKYO_TEXTURE_ENCODER` pointing to `basisu` or `toktx`. Without a working encoder, the server returns original survey tile bytes. The 20 cm orthophoto route requires the Python dependencies; standard streamed city data does not.
+The server uses `.venv/bin/python` when available, or `TOKYO_PYTHON` to select another interpreter. Texture conversion additionally needs `basisu` on `PATH`, or `TOKYO_TEXTURE_ENCODER` pointing to `basisu` or `toktx`. The server checks for Pillow and the encoder once, on demand. It uses the original survey tiles when either is missing. Restart after installing the tools. The 20 cm orthophoto route requires the Python dependencies; standard streamed city data does not.
 
 Blender authoring and capture-conversion scripts require their separately supplied source inputs. They are not part of the startup sequence. The earlier film and music are not distributed with this repository.
 

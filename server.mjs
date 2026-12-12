@@ -8,7 +8,7 @@ import {pipeline} from 'node:stream/promises';
 import {resolve,extname,delimiter} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
-const root=fileURLToPath(new URL('./dist/',import.meta.url)),port=Number(process.env.PORT||5173),cache=new Map();
+const dist=fileURLToPath(new URL('./dist/',import.meta.url)),port=Number(process.env.PORT||5173),cache=new Map();
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.png':'image/png','.jpg':'image/jpeg','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.ktx2':'image/ktx2','.bin':'application/octet-stream'};
 const project=fileURLToPath(new URL('./',import.meta.url));
 const tileCache=resolve(project,'work/compressed-tiles');
@@ -27,10 +27,22 @@ const cancelled=()=>new DOMException('Tile request no longer has a viewer','Abor
 async function cachedFile(file){try{return await readFile(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});promise.catch(()=>{});return{promise,resolve,reject};}
 
+// Share the first dependency check across concurrent requests. A standard
+// installation without Pillow or Basis can serve the original tiles directly.
+export function textureEncoder(warn,execute=run){
+ let ready;
+ return async({sourceFile,target})=>{
+  ready??=execute(python,['-c','import shutil,sys; from PIL import Image; sys.exit(shutil.which(sys.argv[1]) is None)',encoder],{timeout:10000})
+   .then(()=>true,()=>{warn('Texture conversion needs Pillow and basisu or toktx. Serving original tiles.');return false;});
+  if(!await ready)return false;
+  await execute(python,[resolve(project,'scripts/compress_tile.py'),sourceFile,target,encoder],{timeout:240000,maxBuffer:1048576});
+  return true;
+ };
+}
+
 /** Bounded work is owned by live HTTP subscribers, not by past camera positions. */
 export function createTileService({cacheDirectory=tileCache,maxJobs=14,concurrency=2,fetchSource=fetch,
- encode=async({sourceFile,target})=>run(python,[resolve(project,'scripts/compress_tile.py'),sourceFile,target,encoder],{timeout:240000,maxBuffer:1048576}),
- warn=message=>console.warn('Original survey tile fallback:',message)}={}){
+ warn=message=>console.warn('Original survey tile fallback:',message),encode=textureEncoder(warn)}={}){
  if(!Number.isInteger(concurrency)||concurrency<1||!Number.isInteger(maxJobs)||maxJobs<concurrency)throw new RangeError('Invalid tile queue limits');
  const jobs=new Map();let encoding=0,sequence=0,dispatches=0;
  const forget=job=>{if(jobs.get(job.key)===job)jobs.delete(job.key);};
@@ -55,7 +67,10 @@ export function createTileService({cacheDirectory=tileCache,maxJobs=14,concurren
    void(async()=>{
     try{
      let result;
-     try{await encode({source:job.source,sourceFile:job.sourceFile,target:job.target});result={body:await readFile(job.target),compressed:true};}
+     try{
+      const encoded=await encode({source:job.source,sourceFile:job.sourceFile,target:job.target});
+      result=encoded===false?{body:job.body,compressed:false}:{body:await readFile(job.target),compressed:true};
+     }
      catch(error){warn(String(error.message??error).slice(0,160));result={body:job.body,compressed:false};}
      finish(job,result);
     }finally{encoding--;pump();}
@@ -114,7 +129,7 @@ export function createTileService({cacheDirectory=tileCache,maxJobs=14,concurren
 }
 const tileService=createTileService();
 const orthoService=createOrthoService({python,script:resolve(project,'scripts/tokyo_ortho.py'),cacheDirectory:resolve(project,'work/native-ortho-v1')});
-export function createSurveyServer(tiles=tileService){return http.createServer(async(req,res)=>{try{
+export function createSurveyServer(tiles=tileService,root=dist){return http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://127.0.0.1');
  const ortho=/^\/api\/tokyo-ortho\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(url.pathname);
  if(ortho&&req.method==='GET'){
@@ -163,13 +178,34 @@ export function createSurveyServer(tiles=tileService){return http.createServer(a
  const info=await stat(path);if(!info.isFile()){res.writeHead(404);res.end();return;}
  const etag='W/"'+info.size.toString(16)+'-'+Math.floor(info.mtimeMs).toString(16)+'"';
  const headers={'Content-Type':mime[extname(path)]||'application/octet-stream','Cache-Control':path.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache','ETag':etag,'Content-Length':info.size};
+ if(url.pathname==='/')headers['X-Tokyo-Viewer']='1';
  if(req.headers['if-none-match']===etag){res.writeHead(304,headers);res.end();return;}
  res.writeHead(200,headers);if(req.method==='HEAD')res.end();else createReadStream(path).on('error',()=>res.destroy()).pipe(res);
  }catch(error){if(res.destroyed||res.writableEnded)return;const headers={'Content-Type':'application/json'};if(error.retryAfter)headers['Retry-After']=String(error.retryAfter);res.writeHead(error.statusCode??(error.code==='ENOENT'?404:502),headers);res.end(JSON.stringify({error:error.message}));}});}
+async function viewerIsRunning(url){
+ try{
+  const response=await fetch(url,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(2000)});
+  return response.status===200&&response.headers.get('X-Tokyo-Viewer')==='1';
+ }catch{return false;}
+}
+
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-const server=createSurveyServer();
-server.on('close',()=>orthoService.close());
-for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{server.close();await orthoService.close();process.exit(0);});
-server.listen(port,'127.0.0.1',()=>{const url=`http://127.0.0.1:${port}`;console.log(`Tokyo Survey Atlas: ${url}\nLeave this terminal open while exploring. Ctrl+C stops the site.`);if(process.env.TOKYO_OPEN==='1')execFile('open',[url]);});
-server.on('error',async error=>{if(error.code==='EADDRINUSE'){try{const text=await(await fetch(`http://127.0.0.1:${port}`,{signal:AbortSignal.timeout(2000)})).text();if(text.includes('Tokyo · Survey Atlas')){if(process.env.TOKYO_OPEN==='1')execFile('open',[`http://127.0.0.1:${port}`]);console.log('Tokyo is already running.');return;}}catch{}}console.error(error.message);process.exitCode=1;});
+ const server=createSurveyServer();
+ const url=`http://127.0.0.1:${port}`;
+ const openViewer=()=>{if(process.env.TOKYO_OPEN==='1')execFile('open',[url]);};
+ server.on('close',()=>orthoService.close());
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{server.close();await orthoService.close();process.exit(0);});
+ server.on('error',async error=>{
+  if(error.code==='EADDRINUSE'&&await viewerIsRunning(url)){
+   console.log('Tokyo is already running.');
+   openViewer();
+   return;
+  }
+  console.error(error.message);
+  process.exitCode=1;
+ });
+ server.listen(port,'127.0.0.1',()=>{
+  console.log(`Tokyo: ${url}\nLeave this terminal open while exploring. Ctrl+C stops the site.`);
+  openViewer();
+ });
 }

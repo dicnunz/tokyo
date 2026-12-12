@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {batchKey} from './geometry-batch.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {createTextureLoader} from './compressed-tiles';
 import {CollisionIndexer,type SourceCollision} from './source-collision';
@@ -40,14 +41,18 @@ export class MeshIndoorScene{
   }catch(e){this.error=String((e as Error).message??e);throw e;}finally{this.pending--;}
  }
  private batch(source:THREE.Group){
-  source.updateMatrixWorld(true);const batches=new Map<THREE.Material,{material:THREE.MeshStandardMaterial;geometries:THREE.BufferGeometry[]}>();
+  source.updateMatrixWorld(true);const batches=new Map<string,{material:THREE.MeshStandardMaterial;geometries:THREE.BufferGeometry[]}>();
   source.traverse(object=>{if(!(object as THREE.Mesh).isMesh)return;const mesh=object as THREE.Mesh;
    if(String(mesh.userData.sourceFeatureType??'').split(':').at(-1)==='ClosureSurface')return;
    // Converted floor assets have one material per mesh. Preserve source UVs and colors.
    if(Array.isArray(mesh.material))throw Error('Unexpected multi-material indoor mesh');
-   const original=mesh.material as THREE.MeshStandardMaterial;let batch=batches.get(original);
-   if(!batch){const material=new THREE.MeshStandardMaterial({color:original.color,map:original.map,vertexColors:original.vertexColors,side:THREE.DoubleSide,roughness:original.roughness??.8,metalness:original.metalness??0,transparent:original.transparent,opacity:original.opacity,alphaTest:original.alphaTest});batch={material,geometries:[]};batches.set(original,batch);}
-   const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);if(!geometry.getAttribute('normal'))geometry.computeVertexNormals();batch.geometries.push(geometry);
+   const original=mesh.material as THREE.MeshStandardMaterial;
+   const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+   if(!geometry.getAttribute('normal'))geometry.computeVertexNormals();
+   const key=batchKey(original,geometry);
+   let batch=batches.get(key);
+   if(!batch){const material=new THREE.MeshStandardMaterial({color:original.color,map:original.map,vertexColors:original.vertexColors,side:THREE.DoubleSide,roughness:original.roughness??.8,metalness:original.metalness??0,transparent:original.transparent,opacity:original.opacity,alphaTest:original.alphaTest});batch={material,geometries:[]};batches.set(key,batch);}
+   batch.geometries.push(geometry);
   });
   const result=new THREE.Group();result.name='Measured indoor room surfaces';result.matrixAutoUpdate=false;
   for(const {material,geometries}of batches.values()){

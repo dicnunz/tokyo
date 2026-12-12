@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {createTileService,createSurveyServer} from '../server.mjs';
+import {createTileService,createSurveyServer,textureEncoder} from '../server.mjs';
 
 const source=(name:string)=>`https://assets.cms.plateau.reearth.io/${name}.glb`;
 const key=(url:string)=>createHash('sha256').update('uastc2-mips-v1|'+url).digest('hex');
@@ -112,4 +112,35 @@ test('a genuine encoder failure returns the unchanged cached original',async t=>
  assert.equal(result.compressed,false);assert.equal(result.body.toString(),'original:'+source('failure'));
  assert.equal((await readFile(join(f.directory,key(source('failure'))+'.source'))).toString(),result.body.toString());
  assert.equal(f.service.stats.jobs,0);
+});
+
+test('missing optional tools cause one check and one warning for a whole street',async t=>{
+ const warnings:string[]=[];
+ let checks=0;
+ const warn=(message:string)=>warnings.push(message);
+ const encode=textureEncoder(warn,async()=>{checks++;throw Error('no Pillow');});
+ const f=await fixture(t,{encode,warn});
+ const names=['a','b','c','d'];
+ const results=await Promise.all(names.map(name=>f.request(name).promise));
+ results.forEach((result:any,i:number)=>{
+  assert.equal(result.compressed,false);
+  assert.equal(result.body.toString(),'original:'+source(names[i]));
+ });
+ assert.equal(checks,1);assert.equal(warnings.length,1);
+ assert.equal(f.service.stats.jobs,0);
+ await writeFile(join(f.directory,key(source('a'))+'.tile'),'cached texture');
+ assert.equal((await f.request('a').promise).compressed,true);
+});
+
+test('a bad tile does not disable conversion of the next one',async t=>{
+ let probes=0,attempts=0;
+ const encode=textureEncoder(()=>{},async(_python:string,args:string[])=>{
+  if(args[0]==='-c'){probes++;return;}
+  if(++attempts===1)throw Error('unsupported tile');
+  await writeFile(args[2],'new texture');
+ });
+ const f=await fixture(t,{encode});
+ assert.equal((await f.request('bad').promise).compressed,false);
+ assert.equal((await f.request('good').promise).compressed,true);
+ assert.equal(probes,1);assert.equal(attempts,2);
 });

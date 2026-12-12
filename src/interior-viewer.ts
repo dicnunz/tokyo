@@ -7,7 +7,7 @@ import './interior.css';
 
 const canvas=document.querySelector<HTMLCanvasElement>('#interior')!,status=document.querySelector<HTMLElement>('#status')!,loading=document.querySelector<HTMLElement>('#loading')!,prompt=document.querySelector<HTMLButtonElement>('#interaction')!;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.NeutralToneMapping;renderer.toneMappingExposure=1;
-renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
 const scene=new THREE.Scene();scene.background=new THREE.Color('#c7dee9');
 const pmrem=new THREE.PMREMGenerator(renderer),environment=new RoomEnvironment(),environmentMap=pmrem.fromScene(environment,.04, .1,100);scene.environment=environmentMap.texture;scene.environmentIntensity=.65;pmrem.dispose();environment.dispose();
 const sky=new THREE.HemisphereLight(0xf2f8ff,0x858475,1.15);scene.add(sky);
@@ -15,7 +15,7 @@ const sun=new THREE.DirectionalLight(0xffebd0,3.2);sun.position.set(-7,9,8);sun.
 const warm=new THREE.HemisphereLight(0xffdfb1,0x574b3c,.85);scene.add(warm);
 const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.04,150);camera.rotation.order='YXZ';
 const position=new THREE.Vector3(0,1.7,4),next=new THREE.Vector3(),direction=new THREE.Vector3();let yaw=0,pitch=-.035,fly=false,paused=false,dragging=false,world:InteriorWorld|undefined,currentInteraction:RoomInteraction|undefined,atExit=false,loaded=false,lost=false;
-const keys=new Set<string>();let last=performance.now(),lastStatus=0,distance=0;
+const keys=new Set<string>();let last=performance.now(),lastStatus=0,distance=0,failed=false;
 const monitor=new FrameMonitor(renderer,()=>{}),back=document.querySelector<HTMLAnchorElement>('#back')!;back.href=streetReturnURL();
 function clearKeys(){keys.clear();dragging=false;}
 function performInteraction(){if(!loaded||!world)return;if(currentInteraction)world.interact(currentInteraction);else if(atExit)location.href=back.href;}
@@ -41,6 +41,7 @@ canvas.addEventListener('webglcontextrestored',()=>{location.reload();});
 const pressed=(...codes:string[])=>codes.some(code=>keys.has(code));
 let audit:{started:number;duration:number;frames:number[];distance:number;heading:number}|null=null,auditResult:unknown=null;
 function tick(now:number){
+ if(failed)return;
  requestAnimationFrame(tick);const elapsed=now-last,dt=Math.min(.035,elapsed/1000);last=now;if(document.hidden||lost){clearKeys();monitor.resetClock();return;}monitor.begin(now);
  if(loaded&&world){
   if(!paused&&!about.open){
@@ -67,7 +68,10 @@ async function load(){
  world=new InteriorWorld(spec,renderer,[warm]);await world.load(url);scene.add(world.group);position.fromArray(spec.spawn);camera.position.copy(position);camera.rotation.set(pitch,yaw,0);camera.updateMatrixWorld();
  await renderer.compileAsync(scene,camera);renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);loaded=true;loading.hidden=true;monitor.reset();
 }
-void load().catch(error=>{loading.hidden=false;loading.textContent=String((error as Error).message||error);});
+void load().catch(error=>{
+ failed=true;
+ status.textContent='Room unavailable';
+ loading.hidden=false;loading.textContent=String((error as Error).message||error);});
 Object.defineProperty(window,'tokyoInterior',{value:{get diagnostics(){return{loaded,space:world?.spec.id,position:position.toArray(),yaw,pitch,fly,distance,interaction:currentInteraction?.id,atExit,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,performance:monitor.stats,error:loaded?'':loading.textContent};},get spec(){return world?.spec;},beginWalkCheck:(seconds=24,heading=0)=>{if(!loaded)throw Error('Room is loading');auditResult=null;paused=false;fly=false;audit={started:performance.now(),duration:seconds*1000,frames:[],distance,heading};monitor.reset();},get motionCheck(){return{running:!!audit,result:auditResult};}}});
 window.addEventListener('pagehide',()=>{world?.dispose();environmentMap.dispose();renderer.dispose();});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});

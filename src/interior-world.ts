@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {batchKey} from './geometry-batch.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {createTextureLoader} from './compressed-tiles.ts';
 
@@ -69,8 +70,7 @@ export class InteriorWorld{
    }
    mesh.castShadow=!(mesh.material as THREE.Material).transparent;mesh.receiveShadow=true;
    if(retained.has(object)||Array.isArray(mesh.material))return;
-   const attributes=Object.entries(mesh.geometry.attributes).map(([name,value])=>name+':'+value.itemSize).sort().join(',');
-   const key=mesh.material.uuid+':'+attributes+':'+!!mesh.geometry.index;
+   const key=batchKey(mesh.material,mesh.geometry);
    if(!batches.has(key))batches.set(key,{material:mesh.material,geometry:[]});
    batches.get(key)!.geometry.push(mesh.geometry.clone().applyMatrix4(mesh.matrixWorld));originalGeometry.add(mesh.geometry);
   });
@@ -90,7 +90,7 @@ export class InteriorWorld{
  private batchInteraction(root:THREE.Object3D){
   const inverse=root.matrixWorld.clone().invert(),parts=new Map<string,{material:THREE.Material;geometry:THREE.BufferGeometry[]}>(),meshes:THREE.Mesh[]=[];
   root.traverse(object=>{if(object===root||!(object as THREE.Mesh).isMesh)return;const mesh=object as THREE.Mesh;if(Array.isArray(mesh.material))return;
-   const key=mesh.material.uuid+':'+Object.entries(mesh.geometry.attributes).map(([name,value])=>name+value.itemSize).sort().join(',')+':'+!!mesh.geometry.index;
+   const key=batchKey(mesh.material,mesh.geometry);
    if(!parts.has(key))parts.set(key,{material:mesh.material,geometry:[]});
    parts.get(key)!.geometry.push(mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld)));meshes.push(mesh);
   });

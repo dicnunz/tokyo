@@ -5,7 +5,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 /** Linear-light presentation; survey maps and their material factors stay intact. */
 export class CinematicRenderer {
@@ -63,7 +63,7 @@ export class CinematicRenderer {
     scene.fog = new THREE.Fog('#c9e2f2', 450, 1150);
     const size = renderer.getSize(new THREE.Vector2());
     this.resize(size.x, size.y);
-    this.ready = new RGBELoader().loadAsync('/cinema/sky.hdr').then(texture => {
+    this.ready = new HDRLoader().loadAsync('/cinema/sky.hdr').then(texture => {
       if(this.disposed){texture.dispose();return;}
       texture.mapping = THREE.EquirectangularReflectionMapping;
       this.sky = texture;
